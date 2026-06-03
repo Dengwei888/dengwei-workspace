@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "cc-workflow-studio": {
+      "type": "http",
+      "url": "http://127.0.0.1:6282/mcp"
+    },
+    "wps-office": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["D:/Users/dengwei/wps-skills/wps-office-mcp/dist/index.js"],
+      "env": {}
+    }
+  }
+}

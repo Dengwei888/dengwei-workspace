@@ -1,0 +1,183 @@
+{
+  "id": "ai-video-factory",
+  "name": "ai-video-factory",
+  "description": "AI 视频工厂：输入创意主题 → 自动生成剧本/分镜/可灵prompt → 一键出片",
+  "version": "1.0.0",
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "name": "start",
+      "position": { "x": 100, "y": 300 },
+      "data": { "label": "输入视频创意" }
+    },
+    {
+      "id": "prompt-brief",
+      "type": "prompt",
+      "name": "brief-input",
+      "position": { "x": 400, "y": 300 },
+      "data": {
+        "label": "输入创意需求",
+        "prompt": "请描述你想制作的视频：\n\n- 主题：_______________\n- 风格：_______________\n- 时长：约60秒\n- 受众：_______________\n- 平台：抖音/视频号/B站\n\n系统将据此生成完整的视频制作方案。",
+        "variables": {}
+      }
+    },
+    {
+      "id": "agent-creative",
+      "type": "subAgent",
+      "name": "creative-director",
+      "position": { "x": 700, "y": 300 },
+      "data": {
+        "description": "创意策划：分析需求输出创意简报",
+        "agentDefinition": "你是资深视频创意总监，分析需求并输出结构化的创意简报（核心信息、目标受众、调性风格、叙事结构、关键元素、成功指标）。",
+        "prompt": "根据用户输入的创意需求，生成完整的创意简报。用中文输出。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "purple",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "agent-script",
+      "type": "subAgent",
+      "name": "script-writer",
+      "position": { "x": 1000, "y": 300 },
+      "data": {
+        "description": "剧本创作：生成完整视频剧本",
+        "agentDefinition": "你是专业视频编剧，根据创意简报写出精确到秒的完整视频剧本，包含画面描述和旁白文案。旁白控制在150字以内。开场前3秒必须有钩子。",
+        "prompt": "根据上一阶段的创意简报，生成完整视频剧本。用 [时间] 画面：... | 旁白：... 格式。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "blue",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "agent-storyboard",
+      "type": "subAgent",
+      "name": "storyboard-artist",
+      "position": { "x": 1300, "y": 300 },
+      "data": {
+        "description": "分镜设计：将剧本拆分为详细分镜JSON",
+        "agentDefinition": "你是专业分镜师，将剧本拆分为分镜脚本。每个镜头包含shot_id、time_range、duration_sec、scene_description（纯视觉英文描述，不含文字叠加）、narration（纯台词，去掉舞台指示语）、color_palette、camera_movement。输出JSON格式。",
+        "prompt": "将剧本拆分为8-15个镜头，输出JSON。scene_description用英文纯视觉描述，不要描述任何UI文字、字幕或文字叠加。narration只保留角色台词，去掉所有括号内的舞台指示语。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "cyan",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "if-check-narrations",
+      "type": "ifElse",
+      "name": "check-narrations",
+      "position": { "x": 1600, "y": 300 },
+      "data": {
+        "evaluationTarget": "检查旁白文案中是否含有舞台指示语（如括号内容、停顿标记）",
+        "branches": [
+          { "label": "旁白干净", "condition": "narration clean" },
+          { "label": "需要清洗", "condition": "narration dirty" }
+        ],
+        "outputPorts": 2
+      }
+    },
+    {
+      "id": "prompt-clean",
+      "type": "prompt",
+      "name": "clean-narrations",
+      "position": { "x": 1900, "y": 450 },
+      "data": {
+        "label": "自动清洗旁白",
+        "prompt": "清洗分镜数据中的旁白文案，去掉所有括号内容（中英文括号）、舞台指示语如\"停顿X秒\"\"留白X秒\"等，保留纯台词文本。",
+        "variables": {}
+      }
+    },
+    {
+      "id": "agent-review-story",
+      "type": "subAgent",
+      "name": "review-narrative",
+      "position": { "x": 2200, "y": 125 },
+      "data": {
+        "description": "审核叙事质量",
+        "agentDefinition": "审核视频分镜的叙事质量：故事线完整性、开场钩子、情绪弧线、结尾落点。评分1-10。",
+        "prompt": "审核以下分镜的叙事质量，输出评分和修改建议。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "green",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "agent-review-visual",
+      "type": "subAgent",
+      "name": "review-visual",
+      "position": { "x": 2200, "y": 300 },
+      "data": {
+        "description": "审核视觉设计",
+        "agentDefinition": "审核视频分镜的视觉设计：风格统一性、色彩协调性、画面描述具体程度。评分1-10。",
+        "prompt": "审核以下分镜的视觉设计，输出评分和修改建议。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "yellow",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "agent-review-audio",
+      "type": "subAgent",
+      "name": "review-audio",
+      "position": { "x": 2200, "y": 475 },
+      "data": {
+        "description": "审核旁白文案",
+        "agentDefinition": "审核分镜旁白文案：自然流畅度、有无残留舞台指示语、语速适配时长。评分1-10。",
+        "prompt": "审核以下分镜的旁白，输出评分和修改建议。",
+        "model": "sonnet",
+        "builtInType": "general-purpose",
+        "agentType": "claudeCode",
+        "color": "orange",
+        "outputPorts": 1
+      }
+    },
+    {
+      "id": "prompt-export",
+      "type": "prompt",
+      "name": "export-data",
+      "position": { "x": 2500, "y": 300 },
+      "data": {
+        "label": "导出分镜数据",
+        "prompt": "分镜数据已就绪！\n\n将此数据保存为 shots_data.json，然后运行：\n\ncd d:/Users/dengwei/ai-video-factory\nPYTHONIOENCODING=utf-8 python make_video.py --shots-json shots_data.json --output workspace/output.mp4\n\n脚本会自动调用可灵API生成13个视频片段→Edge TTS配音→FFmpeg合成最终成片。",
+        "variables": {}
+      }
+    },
+    {
+      "id": "end-ok",
+      "type": "end",
+      "name": "success",
+      "position": { "x": 2800, "y": 300 },
+      "data": { "label": "数据就绪，出片" }
+    }
+  ],
+  "connections": [
+    { "id": "c0", "from": "start-1", "to": "prompt-brief", "fromPort": "output", "toPort": "input" },
+    { "id": "c1", "from": "prompt-brief", "to": "agent-creative", "fromPort": "output", "toPort": "input" },
+    { "id": "c2", "from": "agent-creative", "to": "agent-script", "fromPort": "output", "toPort": "input" },
+    { "id": "c3", "from": "agent-script", "to": "agent-storyboard", "fromPort": "output", "toPort": "input" },
+    { "id": "c4", "from": "agent-storyboard", "to": "if-check-narrations", "fromPort": "output", "toPort": "input" },
+    { "id": "c5", "from": "if-check-narrations", "to": "prompt-clean", "fromPort": "branch-1", "toPort": "input" },
+    { "id": "c6", "from": "if-check-narrations", "to": "agent-review-story", "fromPort": "branch-0", "toPort": "input" },
+    { "id": "c6b", "from": "prompt-clean", "to": "agent-review-story", "fromPort": "output", "toPort": "input" },
+    { "id": "c6c", "from": "prompt-clean", "to": "agent-review-visual", "fromPort": "output", "toPort": "input" },
+    { "id": "c6d", "from": "prompt-clean", "to": "agent-review-audio", "fromPort": "output", "toPort": "input" },
+    { "id": "c7a", "from": "agent-review-story", "to": "prompt-export", "fromPort": "output", "toPort": "input" },
+    { "id": "c7b", "from": "agent-review-visual", "to": "prompt-export", "fromPort": "output", "toPort": "input" },
+    { "id": "c7c", "from": "agent-review-audio", "to": "prompt-export", "fromPort": "output", "toPort": "input" },
+    { "id": "c8", "from": "prompt-export", "to": "end-ok", "fromPort": "output", "toPort": "input" }
+  ],
+  "createdAt": "2026-06-02T00:00:00Z",
+  "updatedAt": "2026-06-02T00:00:00Z"
+}
