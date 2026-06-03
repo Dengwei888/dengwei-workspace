@@ -1,6 +1,6 @@
-# Input: Action 名称与 JSON 参数
+﻿# Input: Action 名称与 JSON 参数
 # Output: WPS COM 调用结果 JSON
-# Pos: Windows COM 桥接脚本。一旦我被修改，请更新我的头部注释（Updated: 2026-05-26 15:30:00 CST），以及所属文件夹的md。
+# Pos: Windows COM 桥接脚本。一旦我被修改，请更新我的头部注释（Updated: 2026-06-03 17:00:00 CST），以及所属文件夹的md。
 # WPS COM Bridge - PowerShell script for WPS COM operations
 # Full implementation for Excel, Word, PPT, and common conversions
 # Usage: powershell -File wps-com.ps1 -Action <action> -Params <json>
@@ -13,21 +13,100 @@ param(
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-# ==================== COM Object Getters ====================
+# ==================== WPS Auto-Launch Helper ====================
+
+# WPS Office 安装基础路径
+$WPS_OFFICE_BASE = "C:\Program Files (x86)\WPS Office"
+
+function Get-WpsOffice6Path {
+    # 动态查找最新版本的 office6 目录
+    if (-not (Test-Path $WPS_OFFICE_BASE)) { return $null }
+    $dirs = Get-ChildItem -Path $WPS_OFFICE_BASE -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Name } -Descending
+    if ($dirs) {
+        $path = Join-Path $dirs[0].FullName "office6"
+        if (Test-Path $path) { return $path }
+    }
+    return $null
+}
+
+# COM ProgID → 启动程序映射
+$WpsAppMap = @{
+    'Ket.Application'  = @{ Exe = 'et.exe';  Name = 'WPS Excel' }
+    'Kwps.Application' = @{ Exe = 'wps.exe'; Name = 'WPS Word'  }
+    'Kwpp.Application' = @{ Exe = 'wpp.exe'; Name = 'WPS PPT'   }
+}
+
+function Start-WpsApp([string]$progId) {
+    $office6 = Get-WpsOffice6Path
+    if (-not $office6) { return $false }
+
+    $info = $WpsAppMap[$progId]
+    if (-not $info) { return $false }
+
+    $exePath = Join-Path $office6 $info.Exe
+    if (-not (Test-Path $exePath)) { return $false }
+
+    try {
+        Start-Process -FilePath $exePath -WindowStyle Minimized
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Wait-WpsCom([string]$progId, [int]$timeoutMs = 30000) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $info = $WpsAppMap[$progId]
+    $appName = if ($info) { $info.Name } else { $progId }
+    while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+        try {
+            $obj = [System.Runtime.InteropServices.Marshal]::GetActiveObject($progId)
+            if ($null -ne $obj) {
+                Write-Error "WPS Auto-Launch: ${appName} started (waited $($sw.ElapsedMilliseconds)ms)"
+                return $obj
+            }
+        } catch {}
+        Start-Sleep -Milliseconds 1000
+    }
+    Write-Error "WPS Auto-Launch: ${appName} did not start within ${timeoutMs}ms"
+    return $null
+}
+
+# ==================== COM Object Getters (with auto-launch) ====================
 
 function Get-WpsExcel {
     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Ket.Application') }
-    catch { return $null }
+    catch {
+        if (Start-WpsApp 'Ket.Application') {
+            $obj = Wait-WpsCom 'Ket.Application' 30000
+            if ($null -ne $obj) { return $obj }
+        }
+        return $null
+    }
 }
 
 function Get-WpsWord {
     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Kwps.Application') }
-    catch { return $null }
+    catch {
+        if (Start-WpsApp 'Kwps.Application') {
+            $obj = Wait-WpsCom 'Kwps.Application' 30000
+            if ($null -ne $obj) { return $obj }
+        }
+        return $null
+    }
 }
 
 function Get-WpsPpt {
     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Kwpp.Application') }
-    catch { return $null }
+    catch {
+        if (Start-WpsApp 'Kwpp.Application') {
+            $obj = Wait-WpsCom 'Kwpp.Application' 30000
+            if ($null -ne $obj) { return $obj }
+        }
+        return $null
+    }
 }
 
 function Output-Json($obj) {
@@ -1938,6 +2017,29 @@ switch ($Action) {
         Output-Json @{ success = $true; data = @{ settings = @{ fontName = $p.fontName; fontSize = $p.fontSize; bold = $p.bold; italic = $p.italic; underline = $p.underline; color = $p.color } } }
     }
 
+    "formatRange" {
+        $word = Get-WpsWord
+        if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+        $doc = $word.ActiveDocument
+        if ($null -eq $p.start -or $null -eq $p.end) {
+            Output-Json @{ success = $false; error = "start and end positions required" }
+            exit
+        }
+        $range = $doc.Range([int]$p.start, [int]$p.end)
+        if ($p.fontName) { $range.Font.Name = $p.fontName }
+        if ($p.fontSize) { $range.Font.Size = [float]$p.fontSize }
+        if ($null -ne $p.bold) { $range.Font.Bold = [bool]$p.bold }
+        if ($null -ne $p.italic) { $range.Font.Italic = [bool]$p.italic }
+        if ($null -ne $p.underline) { $range.Font.Underline = [bool]$p.underline }
+        if ($p.color) {
+            $colorMap = @{ red = 255; blue = 16711680; green = 65280; yellow = 65535; black = 0; white = 16777215 }
+            $colorValue = $colorMap[$p.color.ToLower()]
+            if ($null -eq $colorValue) { $colorValue = Convert-HexColorToRgbInt([string]$p.color) }
+            if ($null -ne $colorValue) { $range.Font.Color = $colorValue }
+        }
+        Output-Json @{ success = $true; data = @{ start = $p.start; end = $p.end; fontSize = $p.fontSize; bold = $p.bold; color = $p.color } }
+    }
+
     "findReplace" {
         $word = Get-WpsWord
         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
@@ -1972,6 +2074,31 @@ switch ($Action) {
         }
         $table.Borders.Enable = $true
         Output-Json @{ success = $true }
+    }
+
+    "formatTable" {
+        $word = Get-WpsWord
+        if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+        $doc = $word.ActiveDocument
+        $tableIndex = if ($p.tableIndex) { [int]$p.tableIndex } else { $doc.Tables.Count }
+        if ($tableIndex -lt 1 -or $tableIndex -gt $doc.Tables.Count) {
+            Output-Json @{ success = $false; error = "Table index out of range: $tableIndex / $($doc.Tables.Count)" }
+            exit
+        }
+        $table = $doc.Tables.Item($tableIndex)
+        if ($p.columnWidth) {
+            $cw = [float]$p.columnWidth
+            for ($i = 1; $i -le $table.Columns.Count; $i++) {
+                $table.Columns.Item($i).Width = $cw
+            }
+        }
+        if ($p.rowHeight) {
+            $rh = [float]$p.rowHeight
+            for ($i = 1; $i -le $table.Rows.Count; $i++) {
+                $table.Rows.Item($i).Height = $rh
+            }
+        }
+        Output-Json @{ success = $true; data = @{ tableIndex = $tableIndex; columnWidth = $p.columnWidth; rowHeight = $p.rowHeight; cols = $table.Columns.Count; rows = $table.Rows.Count } }
     }
 
     "setParagraph" {
